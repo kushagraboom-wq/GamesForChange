@@ -7,8 +7,13 @@ ModelImporter:
   - first:
       type: UnityEngine:Material
       assembly: UnityEngine.CoreModule
-      name: WEB_Veg
-    second: {fileID: 2100000, guid: 5440ba28dbf4f1e4c952ad7113324e7c, type: 2}
+      name: Foliage_Bark
+    second: {fileID: 2100000, guid: 575f684e00876d0449bfb7ca90345d50, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Foliage_Leaves
+    second: {fileID: 2100000, guid: a7dc20a88cd323f48861582d8f923163, type: 2}
   materials:
     materialImportMode: 2
     materialName: 0
@@ -38,7 +43,10 @@ ModelImporter:
     clipAnimations: []
     isReadable: 0
   meshes:
-    lODScreenPercentages: []
+    lODScreenPercentages:
+    - 0.25
+    - 0.125
+    - 0.01
     globalScale: 1
     meshCompression: 0
     addColliders: 0

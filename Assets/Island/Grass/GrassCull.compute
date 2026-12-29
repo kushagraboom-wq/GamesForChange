@@ -1,0 +1,81 @@
+// Decides which grass blades exist, their shape and whether the camera can see them. One dispatch per distance ring.
+#pragma kernel Cull
+#include "IslandWind.hlsl"
+
+struct Blade { float3 pos; uint heightWidth, facingBend, tintGust; };   // half floats, 24 bytes
+AppendStructuredBuffer<Blade> _Blades;
+Texture2D<float> _HeightMap;
+Texture2D<float4> _GroundMap;      // rgb ground colour, a = grass density
+SamplerState sampler_LinearClamp;
+float4 _Planes[6];
+float4 _Area;                      // island min xz, size xz
+float3 _Eye;
+float2 _Ring;                      // inner and outer radius
+int2 _Origin;
+uint2 _Count;
+uint _Level, _Last;
+float _Spacing, _Height, _Width, _WindTime;
+
+uint3 Pcg(uint3 v)
+{
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+    return v;
+}
+float3 Rand(int2 c, uint salt) { return (Pcg(uint3(c + 65536, salt)) >> 8) / 16777216.0; }
+// each 2x2 block of cells keeps one of its blades for the next, sparser ring
+int2 Keeper(int2 parent, uint level) { uint h = Pcg(uint3(parent + 65536, 77 + level)).x >> 13; return parent * 2 + int2(h & 1, (h >> 1) & 1); }
+uint Pack(float a, float b) { return f32tof16(a) | (f32tof16(b) << 16); }
+
+[numthreads(8, 8, 1)]
+void Cull(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= _Count)) return;
+    int2 cell = _Origin + (int2)id.xy, fine = cell;
+    for (int l = (int)_Level; l > 0; l--) fine = Keeper(fine, l);
+    float3 r = Rand(fine, 1);
+    float2 xz = (fine + r.xy) * _Spacing;
+
+    float dist = distance(xz, _Eye.xz);
+    if (dist < _Ring.x || dist >= _Ring.y) return;
+    float2 uv = (xz - _Area.xy) / _Area.zw;
+    if (any(uv <= 0) || any(uv >= 1)) return;
+    uint w, h; _HeightMap.GetDimensions(w, h);
+    uv = (uv * (float2(w, h) - 1) + 0.5) / float2(w, h);   // texel centres sit on the terrain's vertices
+    float density = _GroundMap.SampleLevel(sampler_LinearClamp, uv, 0).a;
+    if (r.z >= density) return;
+
+    float3 pos = float3(xz.x, _HeightMap.SampleLevel(sampler_LinearClamp, uv, 0) - 0.03, xz.y);
+    [unroll] for (int p = 0; p < 6; p++) if (dot(_Planes[p].xyz, pos + float3(0, _Height * 0.5, 0)) + _Planes[p].w < -_Height) return;
+
+    // blades in a clump share height, lean and tint
+    float2 g = xz / 1.3; int2 gi = (int2)floor(g), best = gi; float nearest = 9; float2 away = 0;
+    [unroll] for (int y = -1; y <= 1; y++) [unroll] for (int x = -1; x <= 1; x++)
+    {
+        int2 c = gi + int2(x, y); float2 d = c + Rand(c, 2).xy - g; float dd = dot(d, d);
+        if (dd < nearest) { nearest = dd; best = c; away = -d; }
+    }
+    float3 clump = Rand(best, 3), q = Rand(fine, 4);
+    float patch = WindNoise(xz * 0.045 + 40);
+
+    // near the outer edge, blades the next ring won't have sink away while the others widen to cover for them
+    float t = saturate((dist / _Ring.y - 0.7) / 0.3), scale = 1, wide = (float)(1u << _Level);
+    int2 parent = (int2)floor(cell * 0.5);
+    if (_Level == _Last) scale = 1 - t;
+    else if (all(Keeper(parent, _Level + 1) == cell)) wide *= 1 + t;
+    else scale = 1 - t;
+    if (scale < 0.05) return;
+
+    float height = _Height * lerp(0.55, 1.15, patch) * lerp(0.7, 1.1, clump.x) * lerp(0.7, 1.15, q.x) * lerp(0.45, 1, saturate(density * 1.4)) * scale;
+    float lean = atan2(away.y, away.x), facing = lerp(clump.y * 6.283, lean, 0.5) + (q.y - 0.5) * 2.4;
+    float gust = Gust(xz, _WindTime);
+
+    Blade b;
+    b.pos = pos;
+    b.heightWidth = Pack(height, _Width * wide * lerp(0.75, 1.2, q.z));
+    b.facingBend = Pack(facing, lerp(0.25, 0.75, clump.z) + (q.x - 0.5) * 0.3);
+    b.tintGust = Pack(saturate(clump.x * 0.5 + q.z * 0.25 + patch * 0.25), gust);
+    _Blades.Append(b);
+}

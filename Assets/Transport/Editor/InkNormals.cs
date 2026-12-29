@@ -7,11 +7,20 @@ using UnityEngine;
 // Store one averaged normal per position in the tangents; "Island/Cel Outline" pushes along it.
 class InkNormals : AssetPostprocessor
 {
-    public override uint GetVersion() => 2;  // bump when the stored normals change, so models reimport
+    public override uint GetVersion() => 3;  // bump when the stored normals change, so models reimport
 
     void OnPostprocessModel(GameObject root)
     {
         if (!assetPath.StartsWith("Assets/Transport/") && !assetPath.StartsWith("Assets/Island/")) return;
+        if (root.TryGetComponent<LODGroup>(out var group))   // leafy trees and bushes: no ink, just their LOD distances
+        {
+            var lods = group.GetLODs();
+            float[] at = { 0.25f, 0.09f, 0.012f };
+            for (int i = 0; i < lods.Length; i++) { lods[i].screenRelativeTransitionHeight = at[i]; lods[i].fadeTransitionWidth = 0.2f; }
+            group.fadeMode = LODFadeMode.CrossFade;
+            group.SetLODs(lods);
+            return;
+        }
         // Blender's exporter misplaces nested meshes, so the propeller arrives beside the motor
         var propeller = root.transform.Find("Skiff_Propeller");
         if (propeller) propeller.SetParent(root.transform.Find("Skiff_Motor"), true);
